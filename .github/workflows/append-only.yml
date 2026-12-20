@@ -1,0 +1,47 @@
+name: Append-only preservation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  additions-only:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Reject modifications and deletions of existing tracked files
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BASE: ${{ github.event.before }}
+          PUSH_HEAD: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" = pull_request ]; then
+            base="$PR_BASE"
+            head="$PR_HEAD"
+          else
+            base="$PUSH_BASE"
+            head="$PUSH_HEAD"
+          fi
+          if [[ "$base" =~ ^0+$ ]]; then
+            echo "Initial branch creation: no previous tree."
+            exit 0
+          fi
+          git cat-file -e "$base^{commit}"
+          git cat-file -e "$head^{commit}"
+          if ! git merge-base --is-ancestor "$base" "$head" && [ "$EVENT" = push ]; then
+            echo "Non-fast-forward update detected."
+            exit 1
+          fi
+          if ! git diff --quiet --no-renames --diff-filter=DMRTUXB "$base" "$head" --; then
+            echo "Existing content was changed or removed. Add a new version instead."
+            git diff --name-status --no-renames --diff-filter=DMRTUXB "$base" "$head" --
+            exit 1
+          fi
+          echo "PASS: existing tracked paths preserved."
